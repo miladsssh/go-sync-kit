@@ -2,7 +2,9 @@ package workerpool
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 type (
@@ -40,6 +42,7 @@ type Pool[I, O any] struct {
 	handler     Handler[I, O]  // Store the handler
 	workerCount int
 	wg          sync.WaitGroup
+	closed      atomic.Bool
 }
 
 func New[I, O any](workerCount int, handler Handler[I, O], opts ...Option) *Pool[I, O] {
@@ -76,6 +79,9 @@ func (p *Pool[I, O]) Start(ctx context.Context) {
 }
 
 func (p *Pool[I, O]) Submit(ctx context.Context, input I) error {
+	if p.closed.Load() {
+		return errors.New("pool is closed")
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err() // Already cancelled
@@ -85,6 +91,9 @@ func (p *Pool[I, O]) Submit(ctx context.Context, input I) error {
 }
 
 func (p *Pool[I, O]) Shutdown() {
+	if p.closed.Swap(true) {
+		return // Already closed, do nothing
+	}
 	close(p.jobs)
 	p.wg.Wait()
 	close(p.results)
